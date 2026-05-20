@@ -1,0 +1,107 @@
+import os
+import yfinance as yf
+import pandas as pd
+from PIL import Image
+from google import genai
+from google.colab import files
+
+# ==========================================
+# 1. INITIALIZE GEMINI API CLIENT (DIRECT ACCESS)
+# ==========================================
+# Paste your AIzaSy... key directly inside the quotes below
+MY_API_KEY = "API Key" 
+
+if MY_API_KEY == "YOUR_API_KEY_HERE" or not MY_API_KEY:
+    raise ValueError("Error: Please replace 'YOUR_API_KEY_HERE' with your actual Gemini API key string.")
+
+client = genai.Client(api_key=MY_API_KEY)
+print("Gemini AI Client Initialized Successfully!")
+
+# ==========================================
+# 2. INTERACTIVE USER INPUTS (Console Prompt)
+# ==========================================
+print("\n" + "="*40)
+# This will pause the code and wait for you to type the ticker in the console box
+ticker_symbol = input("Enter the Stock Ticker (e.g., AAPL, TSLA, NVDA): ").strip().upper()
+timeframe = input("Enter the Chart Timeframe (e.g., 5-day chart, 1-month chart): ").strip()
+print("="*40 + "\n")
+
+# ==========================================
+# 3. DATA PIPELINE (yfinance Engine)
+# ==========================================
+print(f"[yfinance] Fetching live indicators for {ticker_symbol}...")
+try:
+    # Fetch 1 month of historical data to compute technical indicator metrics
+    hist = yf.download(ticker_symbol, period="1mo", progress=False)
+    
+    # Flatten multi-level columns if returned by yfinance
+    hist.columns = hist.columns.get_level_values(0) if isinstance(hist.columns, pd.MultiIndex) else hist.columns
+
+    if hist.empty:
+        raise ValueError(f"No data found for ticker '{ticker_symbol}'. Check the symbol name.")
+
+    current_price = float(hist['Close'].iloc[-1])
+    prev_price = float(hist['Close'].iloc[-2])
+    price_change = ((current_price - prev_price) / prev_price) * 100
+
+    # Calculate basic Technical Indicators
+    ma_5 = float(hist['Close'].tail(5).mean())
+    ma_20 = float(hist['Close'].tail(20).mean())
+    volume_latest = int(hist['Volume'].iloc[-1])
+    volume_avg = float(hist['Volume'].mean())
+
+    # Format data summary to feed text context to the LLM
+    raw_data_summary = f"""
+    - Current Price: ${current_price:.2f}
+    - 1-Day Price Change: {price_change:.2f}%
+    - 5-Day Moving Average: ${ma_5:.2f}
+    - 20-Day Moving Average: ${ma_20:.2f}
+    - Latest Trading Volume: {volume_latest:,} (vs 30-day avg: {volume_avg:,.0f})
+    """
+    print("Quantitative data successfully fetched and processed.")
+except Exception as e:
+    print(f"yfinance warning: Could not fetch data due to: {e}")
+    raw_data_summary = "Quantitative data unavailable. Rely strictly on visual analysis."
+
+# ==========================================
+# 4. VISION PIPELINE (Image Upload)
+# ==========================================
+print(f"\n[Vision] Please upload your {timeframe} screenshot for {ticker_symbol}...")
+uploaded = files.upload()
+
+if not uploaded:
+    raise ValueError("No file was uploaded. Please upload a chart image to proceed.")
+
+image_path = list(uploaded.keys())[0]
+img = Image.open(image_path)
+print("Image loaded successfully.")
+
+# ==========================================
+# 5. HYBRID AI PROMPT & INFERENCE
+# ==========================================
+prompt = f"""
+You are an elite financial quantitative and technical analyst AI. 
+You are performing a hybrid analysis on {ticker_symbol} using BOTH an uploaded {timeframe} screenshot and raw technical data.
+
+Here is the raw quantitative data fetched from the market:
+{raw_data_summary}
+
+Tasks:
+1. **Visual Pattern Match**: Analyze the uploaded screenshot. Identify visible trends, candlestick patterns, or support/resistance boundaries. Do they match or conflict with the raw numbers?
+2. **Data Integration**: Compare the current price against the 5-day and 20-day Moving Averages provided in the text data to determine momentum.
+3. **Predictive Behavior Output**: Synthesize the visual chart indicators and the raw numbers to predict the highly probable short-term behavior of this stock. State your reasoning clearly.
+
+Disclaimer: State clearly at the end that this is automated algorithmic analysis for portfolio display and does not constitute formal financial advice.
+"""
+
+print(f"\nRunning Hybrid Vision + Data Analysis for {ticker_symbol} via Gemini... please wait...")
+response = client.models.generate_content(
+    model='gemini-2.5-flash',
+    contents=[img, prompt]
+)
+
+# ==========================================
+# 6. OUTPUT RESULTS
+# ==========================================
+print(f"\n================ HYBRID AI PREDICTION FOR {ticker_symbol} ================")
+print(response.text)
